@@ -259,7 +259,7 @@ function Instruments({ charts }) {
 
 /* -------------------------------------------------------------------------------- rail */
 
-const STEPS = ['Start a leak', 'Alert', 'Located', 'Work order', 'Check against the true leak', 'Ask the copilot'];
+const STEPS = ['Start a leak', 'Alert', 'Located', 'Work order', 'Check against the true leak'];
 
 // Step 1 while no alert of this leak is open: still waiting for one, or why its alert closed.
 function leakAfter(alert, detector, days) {
@@ -465,71 +465,116 @@ function AnswerChart({ chart, tz, tzName }) {
   return html`<figure class="answer-chart"><figcaption>${chart.title}</figcaption><div class="answer-plot" ref=${el} aria-hidden="true"></div></figure>`;
 }
 
-function Answer({ qa, tz, tzName }) {
-  if (qa.state === 'asking') {
-    return html`<li class="answer"><p class="q">${qa.question}</p><p>Waiting for the copilot.</p>
-      <div class="working" role="progressbar" aria-label="Waiting for the copilot"></div></li>`;
-  }
+/* ----------------------------------------------------------------------------- copilot */
+// The copilot is its own chat window (D-064): a button at the bottom right opens it on every tab.
+// The operator's messages sit on the right, the copilot's answers on the left.
+
+function ChatIcon({ size = 26 }) {
+  return html`<svg width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z"
+      fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+    <circle cx="8.6" cy="10" r="1.15" fill="currentColor" /><circle cx="12" cy="10" r="1.15" fill="currentColor" />
+    <circle cx="15.4" cy="10" r="1.15" fill="currentColor" />
+  </svg>`;
+}
+
+const clockOf = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+
+// One answer: the text, any chart, and how it was found (tools, SQL, checked numbers).
+function BotReply({ qa, tz, tzName }) {
   const how = qa.how;
   const summary = how && [
     how.tools.length ? `tools: ${how.tools.join(', ')}` : 'no tools',
     how.model ? `model ${how.model}` : 'no model',
     `${how.seconds} s`,
   ].join(' · ');
-  return html`<li class="answer" data-state=${qa.state}>
-    <p class="q">${qa.question}</p>
-    <p class="a">${rich(qa.text || '')}</p>
-    ${(qa.charts || []).map((c) => html`<${AnswerChart} chart=${c} tz=${tz} tzName=${tzName} />`)}
-    ${how && html`<details class="how"><summary>How this was answered: ${summary}</summary>
-      ${qa.sent && how.model && html`<p>Sent to the model before the question: ${qa.sent}</p>`}
-      ${how.sql.length > 0 && html`<p>SQL that ran:</p>${how.sql.map((q) => html`<pre class="sql">${q}</pre>`)}`}
-      ${how.checked.length > 0 && html`<p>Checked against the tool results (times in ${tzName}): ${how.checked.join('; ')}</p>`}
-      ${how.sql.length > 0 && html`<p>The lake keeps UTC; the answer's times are shown in ${tzName}.</p>`}
-      ${!how.model && html`<p>${how.prefilter
-        ? 'Refused by the scope filter before any model call: the question is off-topic or tries to change the copilot\'s instructions.'
-        : 'Answered by the estimate_loss tool directly; no language model was involved.'}</p>`}
-    </details>`}
-  </li>`;
+  return html`<div class="msg bot" data-state=${qa.state}>
+    <div class="bubble">
+      <div class="a">${rich(qa.text || '')}</div>
+      ${(qa.charts || []).map((c) => html`<${AnswerChart} chart=${c} tz=${tz} tzName=${tzName} />`)}
+      ${how && html`<details class="how"><summary>How this was answered: ${summary}</summary>
+        ${qa.sent && how.model && html`<p>Sent to the model before the question: ${qa.sent}</p>`}
+        ${how.sql.length > 0 && html`<p>SQL that ran:</p>${how.sql.map((q) => html`<pre class="sql">${q}</pre>`)}`}
+        ${how.checked.length > 0 && html`<p>Checked against the tool results (times in ${tzName}): ${how.checked.join('; ')}</p>`}
+        ${how.sql.length > 0 && html`<p>The lake keeps UTC; the answer's times are shown in ${tzName}.</p>`}
+        ${!how.model && html`<p>${how.prefilter
+          ? 'Refused by the scope filter before any model call: the question is off-topic or tries to change the copilot\'s instructions.'
+          : 'Answered by the estimate_loss tool directly; no language model was involved.'}</p>`}
+      </details>`}
+      <span class="stamp">${clockOf(qa.done_at)}</span>
+    </div>
+  </div>`;
 }
 
-// A conversation: every question and answer stays above the question box, oldest first, until a
-// new leak is started or the replay restarts (useCopilot). The newest one is scrolled into view.
-function CopilotStep({ inc, items, asking, ask, settings, about }) {
-  const title = STEPS[5];
+function Typing() {
+  return html`<div class="msg bot"><div class="bubble typing" role="status" aria-label="The copilot is answering">
+    <i></i><i></i><i></i></div></div>`;
+}
+
+const GREETING = "Hi! I'm the LeakWatch copilot. I answer from the live sensor data, the alerts and work "
+  + "orders, and the water-supply manuals, and I can log a resident's complaint. Ask me anything about the network.";
+
+function ChatPanel({ copilot, about, settings, onClose }) {
   const [text, setText] = useState('');
-  const last = useRef(null);
-  const loss = settings ? settings.loss_question : null;
+  const body = useRef(null);
+  const box = useRef(null);
+  const { items, asking, ask, clear } = copilot;
   const tz = settings ? settings.tz : 'UTC';
   const tzName = settings ? settings.tz_name : 'UTC';
   const newest = items.length ? `${items[items.length - 1].key}:${items[items.length - 1].state}` : '';
-  useEffect(() => {
-    if (!last.current || !newest) return;  // nothing asked yet: leave the rail where it is
-    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    last.current.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
-  }, [newest]);
-  const submit = (e) => {
-    e.preventDefault();
-    if (text.trim() && !asking) { ask({ question: text.trim() }); setText(''); }
+  useEffect(() => { if (box.current) box.current.focus(); }, []);
+  useEffect(() => { if (body.current) body.current.scrollTop = body.current.scrollHeight; }, [newest]);
+  const fit = (el) => { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 150)}px`; };
+  const send = () => {
+    const question = text.trim();
+    if (!question || asking) return;
+    ask({ question });
+    setText('');
+    if (box.current) box.current.style.height = 'auto';
   };
-  return { on: items.some((q) => q.state !== 'asking'), title, body: html`
-    ${items.length > 0 && html`<ol class="chat" aria-label="Questions and answers" aria-live="polite">
-      ${items.map((q) => html`<${Answer} key=${q.key} qa=${q} tz=${tz} tzName=${tzName} />`)}
-    </ol>`}
-    <div class="ask-box" ref=${last}>
-      ${inc && loss && html`<button class="chipq" disabled=${asking} onClick=${() => ask({ direct: true, question: loss })}>${loss}</button>`}
-      <form class="row ask" onSubmit=${submit}>
-        <input aria-label="Question for the copilot" maxlength="500" value=${text}
-          placeholder=${inc ? 'Ask about this alert, a sensor or a procedure' : 'Ask about a sensor, an alert or a procedure'}
-          onInput=${(e) => setText(e.target.value)} />
-        <button class="btn" type="submit" disabled=${asking || !text.trim()}>Ask</button>
-      </form>
-      ${about && html`<p class="fine about">${about}</p>`}
-    </div>` };
+  const onKey = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  };
+  return html`<section class="chat-panel" role="dialog" aria-label="LeakWatch copilot"
+    onKeyDown=${(e) => { if (e.key === 'Escape') onClose(); }}>
+    <header class="chat-head">
+      <span class="chat-avatar" aria-hidden="true"><${ChatIcon} size=${20} /></span>
+      <div class="chat-title"><b>LeakWatch Copilot</b>${about && html`<small>${about}</small>`}</div>
+      <button class="chat-new" disabled=${asking || items.length === 0} onClick=${clear}>New chat</button>
+      <button class="chat-close" aria-label="Close the copilot" onClick=${onClose}>×</button>
+    </header>
+    <div class="chat-body" ref=${body} aria-live="polite">
+      <div class="msg bot"><div class="bubble">${GREETING}</div></div>
+      ${items.map((q) => [
+        html`<div class="msg me" key=${`${q.key}:q`}><div class="bubble">${q.question}<span class="stamp">${clockOf(q.asked_at)}</span></div></div>`,
+        q.state === 'asking' ? html`<${Typing} key=${`${q.key}:a`} />`
+          : html`<${BotReply} key=${`${q.key}:a`} qa=${q} tz=${tz} tzName=${tzName} />`,
+      ])}
+    </div>
+    <form class="chat-input" onSubmit=${(e) => { e.preventDefault(); send(); }}>
+      <textarea ref=${box} rows="1" maxlength="2000" value=${text} placeholder="Message the copilot…"
+        aria-label="Message to the copilot" onKeyDown=${onKey}
+        onInput=${(e) => { setText(e.target.value); fit(e.target); }}></textarea>
+      <button class="chat-send" type="submit" aria-label="Send" disabled=${asking || !text.trim()}>
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.6 20.5 4l-6.9 16.6-2.7-6.8z" fill="currentColor" /></svg>
+      </button>
+    </form>
+    <p class="chat-hint">Enter sends · Shift+Enter starts a new line</p>
+  </section>`;
+}
+
+function ChatLauncher({ open, unread, onClick, launcher }) {
+  return html`<button ref=${launcher} class=${`chat-fab${open ? ' open' : ''}`} onClick=${onClick}
+    aria-expanded=${open ? 'true' : 'false'} aria-label=${open ? 'Close the copilot' : 'Open the copilot'}>
+    <${ChatIcon} /><span>Copilot</span>
+    ${unread && html`<i class="unread" aria-hidden="true"></i>`}
+  </button>`;
 }
 
 // One question at a time. The conversation is kept until `session` changes: a new leak (its id)
 // or a restarted replay. An answer that arrives after that is dropped with its question. The
-// tab's sessionStorage keeps the answered ones across a reload of the page (F5).
+// tab's sessionStorage keeps the answered ones across a reload of the page (F5). `session` is
+// null until the first snapshot has arrived.
 const CHAT_STORE = 'leakwatch.copilot';
 
 function storedChat(session) {
@@ -542,41 +587,51 @@ function storedChat(session) {
 }
 
 function useCopilot(inc, session) {
-  const [items, setItems] = useState(() => storedChat(session));
-  const last = useRef(session);
+  const [items, setItems] = useState([]);
+  const [latest, setLatest] = useState(null);  // the newest answer that arrived on this page
+  const known = useRef(null);  // the session the items belong to
   useEffect(() => {
-    if (last.current === session) return;  // a new leak or a restart: a new conversation
-    last.current = session;
-    setItems([]);
+    if (session == null || known.current === session) return;
+    const first = known.current == null;
+    known.current = session;
+    setItems(first ? storedChat(session) : []);  // after a reload: the stored chat; later: a new one
+    if (!first) setLatest(null);
   }, [session]);
   useEffect(() => {
+    if (known.current == null) return;
     try {
-      sessionStorage.setItem(CHAT_STORE, JSON.stringify({ session, items: items.filter((q) => q.state !== 'asking') }));
+      sessionStorage.setItem(CHAT_STORE, JSON.stringify({ session: known.current, items: items.filter((q) => q.state !== 'asking') }));
     } catch { /* storage full or off: the conversation still lasts until the page is reloaded */ }
-  }, [items, session]);
+  }, [items]);
   const ask = async ({ question, direct = false }) => {
     const key = `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    setItems((xs) => [...xs, { key, state: 'asking', question }]);
+    const asked = Date.now();
+    const mine = known.current;
+    setItems((xs) => [...xs, { key, state: 'asking', question, asked_at: asked }]);
     const res = await call('POST', '/api/copilot/ask', { question, direct, alert_id: inc ? inc.alert_id : null });
-    const done = res.ok ? { ...res, key, question } : { key, state: 'error', question, text: res.message };
+    if (known.current !== mine) return;  // a new leak or a restart began meanwhile: dropped
+    const done = res.ok ? { ...res, key, question, asked_at: asked, done_at: Date.now() }
+      : { key, state: 'error', question, text: res.message, asked_at: asked, done_at: Date.now() };
     setItems((xs) => xs.map((q) => (q.key === key ? done : q)));
+    setLatest(key);
   };
-  return { items, asking: items.some((q) => q.state === 'asking'), ask };
+  // "New chat" (not while a question is out, so no answer can land in the new chat)
+  const clear = () => { setItems([]); setLatest(null); };
+  return { items, asking: items.some((q) => q.state === 'asking'), ask, clear, latest };
 }
 
-function Rail({ vm, net, size, canStart, why, busy, onStart, notice, revealed, onReveal, settings, session }) {
+function Rail({ vm, net, size, canStart, why, busy, onStart, notice, revealed, onReveal, settings }) {
   const [unfolded, setUnfolded] = useState({});
-  const copilot = useCopilot(vm.incident, session);
   const inc = vm.incident;
   const first = LeakStep({ leaks: vm.leaks, net, size, canStart, why, busy, onStart, inc,
     detector: settings ? settings.detector : null, days: settings ? settings.leak_visible_days : null });
   const bench = settings ? settings.localizer : null;
   const steps = [first, AlertStep({ inc }), LocatedStep({ inc, bench, net }), OrderStep({ inc }),
-    RevealStep({ inc, revealed, onReveal, bench }), CopilotStep({ inc, items: copilot.items, asking: copilot.asking, ask: copilot.ask, settings, about: vm.ask_about })];
+    RevealStep({ inc, revealed, onReveal, bench })];
   const now = steps.reduce((last, s, i) => (s.on ? i : last), 0);
   // Finished steps fold to one line once the work order is on screen, so the open step fits.
   // The reveal stays open: it is the check of everything above it.
-  const foldable = (i) => (steps[3].on && i < 3) || ((steps[4].on || steps[5].on) && i === 3);
+  const foldable = (i) => (steps[3].on && i < 3) || (steps[4].on && i === 3);
   const id = (i) => `${inc ? inc.alert_id : ''}:${i}`;
   const folded = (i) => foldable(i) && !unfolded[id(i)];
   const toggle = (i) => setUnfolded({ ...unfolded, [id(i)]: !unfolded[id(i)] });
@@ -716,13 +771,20 @@ function App() {
   const mapBox = useRef(null);
   const camera = useCamera(map, lost ? null : vm && vm.incident);
   // The copilot's conversation lasts until a new leak is started (the newest leak's id) or the
-  // replay restarts; a moment without the server keeps it.
-  const session = useRef('none');
+  // replay restarts; a moment without the server keeps it. Null until the first snapshot.
+  const session = useRef(null);
   if (vm && !lost) {
     const { pending, active } = vm.leaks;
     const newestLeak = pending.length ? pending[pending.length - 1] : active[active.length - 1];
     session.current = vm.runner.code === 'starting' ? 'starting' : newestLeak ? newestLeak.leak_id : 'none';
   }
+  const copilot = useCopilot(lost || !vm ? null : vm.incident, session.current);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [seen, setSeen] = useState(null);  // the newest answer the operator has had open
+  const launcher = useRef(null);
+  useEffect(() => { if (chatOpen) setSeen(copilot.latest); }, [chatOpen, copilot.latest]);
+  const unread = !chatOpen && copilot.latest != null && copilot.latest !== seen;
+  const closeChat = () => { setChatOpen(false); if (launcher.current) launcher.current.focus(); };
   useEffect(() => {
     if (!pick) return undefined;
     const close = (e) => { if (e.key === 'Escape') setPick(null); };
@@ -778,10 +840,13 @@ function App() {
     </main>
     <${Instruments} charts=${shown.charts} />
     <${Rail} vm=${shown} net=${net} size=${leakSize} canStart=${canStart} why=${why} busy=${busy} onStart=${start} notice=${notice}
-      revealed=${!!(inc && revealed[inc.alert_id])} onReveal=${reveal} settings=${settings} session=${session.current} />
+      revealed=${!!(inc && revealed[inc.alert_id])} onReveal=${reveal} settings=${settings} />
     </div>
     ${view === 'history' && html`<${HistoryView} active=${true} />`}
     ${view === 'results' && html`<${ResultsView} active=${true} />`}
+    ${chatOpen && html`<${ChatPanel} copilot=${copilot} about=${shown.ask_about} settings=${settings} onClose=${closeChat} />`}
+    <${ChatLauncher} open=${chatOpen} unread=${unread} launcher=${launcher}
+      onClick=${() => (chatOpen ? closeChat() : setChatOpen(true))} />
   </div>`;
 }
 

@@ -215,7 +215,8 @@ def test_idle_page(page):
     text = text_of(page("idle"))
     assert "LeakWatch" in text and "Running" in text
     assert "No open alerts" in text and "Watching 33 pressure sensors" in text
-    assert "Start a leak" in text and "Ask the copilot" in text
+    assert "Start a leak" in text
+    assert "Copilot" in text  # the chat button, on every tab (D-064)
     no_placeholders(text)
 
 
@@ -225,9 +226,8 @@ def test_alert_page_waits_for_the_work_order(page):
     assert "Five junctions to inspect, best first" in text and "n471" in text
     assert "A list to inspect, not one answer" in text  # the localizer's measured hit rates
     assert "Writing the work order for this alert" in text
-    # the copilot box says in plain words what questions are about (the full line sent to the
-    # model is under each answer's "How this was answered")
-    assert "Questions are about the alert in Area A since" in text and "Times are in IST" in text
+    # the copilot is its own chat window, closed until its button is pressed (D-064)
+    assert "Copilot" in text and "Message the copilot" not in text
     assert "5bab5c3a" not in text
     no_placeholders(text)
 

@@ -137,11 +137,13 @@ runner replays a quiet week of BattLeDIM 2018 through Kafka into the live Spark 
 4. The work order appears in step 4: the template version first, then the model's version.
 5. **Reveal the true leak** zooms to the real junction and candidate 1, gives its rank and its
    distance along the pipes to candidate 1, and says which pipe of the work order ends at it.
-6. Ask the copilot a question, or press the loss question, which is answered from the alert
-   without a model. Questions outside LeakWatch (a poem, a capital city, sums, attempts to change
-   its instructions) get one fixed refusal. The copilot works in UTC like the lake; the screen
-   shows its times in IST, and times you type are read as IST. Questions and answers stay in a
-   list above the question box until a new leak is started or the replay restarts.
+6. Press the **Copilot** button at the bottom right (on every tab) to open the copilot's chat
+   window: your messages on the right, its answers on the left, each with "How this was
+   answered" (tools, SQL, checked numbers). Type or paste a question or a resident's complaint
+   and press Enter (Shift+Enter for a new line). Questions outside LeakWatch (a poem, a capital
+   city, sums, attempts to change its instructions) get one fixed refusal. The copilot works in
+   UTC like the lake; the screen shows its times in IST, and times you type are read as IST. The
+   chat lasts until a new leak is started, the replay restarts or you press **New chat**.
 
 The amber tint along the pipes is the only interpolated element on the map, and the legend says
 so. Every number on the screen comes from the demo lake, the runner's state file or

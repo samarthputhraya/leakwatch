@@ -373,7 +373,7 @@ def test_copilot_states_without_a_model_with_a_failure_and_without_a_question():
     assert res.json()["state"] == "error" and "api.example" not in res.text
     empty = copilot_client(FakeCopilot()).post("/api/copilot/ask", json={"question": "  "})
     assert empty.status_code == 422
-    long = copilot_client(FakeCopilot()).post("/api/copilot/ask", json={"question": "x" * 501})
+    long = copilot_client(FakeCopilot()).post("/api/copilot/ask", json={"question": "x" * 2001})
     assert long.status_code == 422
     other_site = TestClient(
         api.create_app(lambda: VM, background=False, cfg=CFG, copilot=FakeCopilot()),

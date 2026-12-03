@@ -785,17 +785,17 @@ def copilot_context(incident: Mapping[str, Any] | None, tz: str = "UTC") -> str:
 
 
 def ask_about(incident: Mapping[str, Any] | None, tz: str = "UTC") -> str:
-    """The short line above the question box: what the copilot is told, in the operator's words.
+    """The copilot window's subtitle: what questions are about, in the operator's words.
 
-    ``Questions are about the alert in Area A since Mon 19 Nov, 22:00 IST. Times are in IST.``
+    ``About the alert in Area A since Mon 19 Nov, 22:00 IST · times in IST``
     """
     name, _ = _zone(tz)
-    times = f"Times are in {name}."
+    times = f"times in {name}"
     if not incident:
-        return times
+        return f"Ask about the network, its data or a procedure · {times}"
     start = to_utc(incident.get("start_ts"))
     since = "" if start is None else f" since {fmt_time(start, tz)}"
-    return f"Questions are about the alert in Area {incident.get('area')}{since}. {times}"
+    return f"About the alert in Area {incident.get('area')}{since} · {times}"
 
 
 # A date-time the copilot wrote: ISO date, time, optional seconds, optional UTC mark; not one

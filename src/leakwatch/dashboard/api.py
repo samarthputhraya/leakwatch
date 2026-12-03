@@ -558,7 +558,7 @@ class Copilot:
 class AskBody(BaseModel):
     """``POST /api/copilot/ask``: a question, or the loss chip (``direct``)."""
 
-    question: str = Field(default="", max_length=500)
+    question: str = Field(default="", max_length=2000)  # room for a pasted complaint (D-064)
     alert_id: str | None = None
     direct: bool = False
 

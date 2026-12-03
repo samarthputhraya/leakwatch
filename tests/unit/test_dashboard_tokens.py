@@ -79,3 +79,14 @@ def test_the_documented_ratios_still_hold():
     quoted = {"ink": 13.1, "ink-2": 8.6, "ink-3": 6.2, "pipe": 3.9, "amber": 8.2, "coral": 5.3}
     for name, ratio in quoted.items():
         assert contrast(t[name], t["sheet"]) == pytest.approx(ratio, abs=0.1), name
+
+
+# The copilot's chat bubbles (D-064): message text and the time stamp (ink-2) on the operator's
+# bubble; text, time stamps and "How this was answered" (ink-2) on the copilot's.
+@pytest.mark.parametrize(
+    ("ink", "bubble"),
+    [("ink", "bubble-me"), ("ink-2", "bubble-me"), ("ink", "bubble-bot"), ("ink-2", "bubble-bot")],
+)
+def test_chat_bubble_text_reaches_4_5_to_1(ink, bubble):
+    t = tokens()
+    assert contrast(t[ink], t[bubble]) >= 4.5, (ink, bubble, round(contrast(t[ink], t[bubble]), 2))
